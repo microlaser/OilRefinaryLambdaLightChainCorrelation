@@ -1,0 +1,71 @@
+# ---------- Imports ----------
+import pandas as pd
+import statsmodels.api as sm
+import matplotlib.pyplot as plt
+from google.colab import files
+
+# ---------- Step 1: Upload CSVs ----------
+print("Upload your lambda_flc.csv first")
+lambda_upload = files.upload()
+
+print("Upload your three EPA CSVs next")
+epa_upload = files.upload()
+
+# ---------- Step 2: Load lambda data ----------
+lambda_df = pd.read_csv('lambda_flc.csv')
+lambda_df['Date'] = pd.to_datetime(lambda_df['Date'])
+lambda_df = lambda_df.sort_values('Date')
+
+# ---------- Step 3: Load EPA CSVs and add column names ----------
+epa_cols = ['State','County','Year','Days_with_AQI','Good','Moderate','Unhealthy_Sensitive','Unhealthy',
+            'Very_Unhealthy','Hazardous','PM2.5_Days','PM10_Days','CO_Days','SO2_Days','NO2_Days','O3_Days',
+            'AQI_Max','AQI_Exceedances']
+
+epa_dfs = []
+for file_name in epa_upload.keys():
+    df = pd.read_csv(file_name, names=epa_cols, header=None)
+    epa_dfs.append(df)
+
+# Concatenate all years into one dataframe
+epa_df = pd.concat(epa_dfs, ignore_index=True)
+
+# ---------- Step 4: Filter for Philadelphia ----------
+epa_df = epa_df[epa_df['County'] == 'Philadelphia']
+
+# ---------- Step 5: Create a Date column for merging ----------
+epa_df['Date'] = pd.to_datetime(epa_df['Year'].astype(str) + '-06-30')
+
+# Use AQI_Max as the representative air quality metric
+epa_df = epa_df[['Date', 'AQI_Max']].sort_values('Date')
+
+# ---------- Step 6: Merge with lambda data ----------
+merged_df = pd.merge_asof(lambda_df.sort_values('Date'), 
+                          epa_df.sort_values('Date'), 
+                          on='Date')
+
+# ---------- Step 7: Convert to numeric and drop invalid rows ----------
+merged_df['Lambda_FLC'] = pd.to_numeric(merged_df['Lambda_FLC'], errors='coerce')
+merged_df['AQI_Max'] = pd.to_numeric(merged_df['AQI_Max'], errors='coerce')
+merged_df = merged_df.dropna(subset=['Lambda_FLC', 'AQI_Max'])
+
+print("Merged dataset preview:")
+print(merged_df.head())
+
+# ---------- Step 8: Run linear regression ----------
+X = merged_df['AQI_Max']
+y = merged_df['Lambda_FLC']
+
+X_const = sm.add_constant(X)  # Adds intercept
+model = sm.OLS(y, X_const).fit()
+print(model.summary())
+
+# ---------- Step 9: Scatter plot with regression line ----------
+plt.figure(figsize=(8,6))
+plt.scatter(X, y, color='blue', label='Data points')
+plt.plot(X, model.predict(X_const), color='red', linewidth=2, label='Regression line')
+plt.xlabel('Philadelphia AQI (Max)')
+plt.ylabel('Lambda Free Light Chains (mg/L)')
+plt.title('Lambda FLC vs Philadelphia AQI')
+plt.legend()
+plt.grid(True)
+plt.show()
